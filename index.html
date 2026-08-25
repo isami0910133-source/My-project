@@ -171,7 +171,7 @@
 
     // ---- Game state ----
     let score = 0;
-    let highScore = 0;
+    let highScore = parseInt(localStorage.getItem('pachinkoHighScore') || '0', 10);
     let ballsLeft = 5;
     let activeBall = null;
     let running = false;
@@ -187,6 +187,9 @@
     const messageEl = document.getElementById('message');
     const slider = document.getElementById('power-slider');
     const angleDisplay = document.getElementById('angle-display');
+
+    // Initialize displayed high score from storage
+    highScoreEl.textContent = highScore;
 
     slider.addEventListener('input', () => {
       angleDisplay.textContent = slider.value + '°';
@@ -249,11 +252,11 @@
 
       // Reached slot area
       if (ball.y + ball.r >= SLOT_Y) {
-        const slotIdx = Math.min(Math.floor(ball.x / slotW), SLOTS.length - 1);
+        const slotIdx = Math.max(0, Math.min(Math.floor(ball.x / slotW), SLOTS.length - 1));
         const earned = SLOTS[slotIdx].value;
         score += earned;
         scoreEl.textContent = score;
-        if (score > highScore) { highScore = score; highScoreEl.textContent = highScore; }
+        if (score > highScore) { highScore = score; highScoreEl.textContent = highScore; localStorage.setItem('pachinkoHighScore', highScore); }
         flashSlot = slotIdx;
         flashTimer = 40;
         messageEl.textContent = `+${earned.toLocaleString()} 点！`;
@@ -386,6 +389,7 @@
     }
 
     function resetGame() {
+      cancelAnimationFrame(animId);
       score = 0;
       ballsLeft = 5;
       activeBall = null;
@@ -396,6 +400,7 @@
       ballsLeftEl.textContent = '5';
       messageEl.textContent = '';
       launchBtn.disabled = false;
+      gameLoop();
     }
 
     launchBtn.addEventListener('click', launch);
