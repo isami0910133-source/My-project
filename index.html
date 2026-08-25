@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>パチンコゲーム</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #1a1a2e;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      min-height: 100vh;
+      font-family: 'Segoe UI', sans-serif;
+      color: #eee;
+      padding: 20px;
+    }
+    h1 {
+      font-size: 2rem;
+      margin-bottom: 12px;
+      color: #f0c040;
+      text-shadow: 0 0 10px #f0c04088;
+      letter-spacing: 4px;
+    }
+    #scoreboard {
+      display: flex;
+      gap: 30px;
+      margin-bottom: 14px;
+      font-size: 1.1rem;
+    }
+    #scoreboard span { color: #f0c040; font-weight: bold; }
+    #game-wrapper {
+      display: flex;
+      align-items: flex-start;
+      gap: 20px;
+    }
+    #canvas-container {
+      position: relative;
+    }
+    canvas {
+      display: block;
+      border: 3px solid #f0c040;
+      border-radius: 8px;
+      background: #0d0d1a;
+      box-shadow: 0 0 20px #f0c04055;
+    }
+    #controls {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 160px;
+    }
+    #controls label { font-size: 0.9rem; color: #aaa; }
+    #power-slider {
+      width: 100%;
+      accent-color: #f0c040;
+    }
+    button {
+      padding: 10px 20px;
+      font-size: 1rem;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: bold;
+      transition: background 0.15s;
+    }
+    #launch-btn {
+      background: #f0c040;
+      color: #1a1a2e;
+    }
+    #launch-btn:hover { background: #ffd700; }
+    #launch-btn:disabled { background: #666; color: #aaa; cursor: not-allowed; }
+    #reset-btn {
+      background: #e05050;
+      color: #fff;
+    }
+    #reset-btn:hover { background: #ff6060; }
+    #message {
+      margin-top: 10px;
+      font-size: 1rem;
+      min-height: 24px;
+      color: #80ff80;
+      text-align: center;
+    }
+    #slot-labels {
+      display: flex;
+      justify-content: space-around;
+      width: 400px;
+      margin-top: 4px;
+      font-size: 0.78rem;
+      color: #aaa;
+    }
+  </style>
+</head>
+<body>
+  <h1>🎰 パチンコゲーム 🎰</h1>
+  <div id="scoreboard">
+    スコア: <span id="score">0</span>　
+    ボール残り: <span id="balls-left">5</span>　
+    最高スコア: <span id="high-score">0</span>
+  </div>
+  <div id="game-wrapper">
+    <div id="canvas-container">
+      <canvas id="gameCanvas" width="400" height="560"></canvas>
+      <div id="slot-labels"></div>
+    </div>
+    <div id="controls">
+      <label>発射角度 (左 ← → 右)</label>
+      <input type="range" id="power-slider" min="-60" max="60" value="0" step="1" />
+      <span id="angle-display" style="color:#f0c040;text-align:center;">0°</span>
+      <button id="launch-btn">🎯 発射！</button>
+      <button id="reset-btn">🔄 リセット</button>
+      <div id="message"></div>
+      <div style="margin-top:20px;font-size:0.82rem;color:#888;line-height:1.6;">
+        <b>ルール</b><br/>
+        • ボールを5個発射<br/>
+        • 下のスロットで得点<br/>
+        • 角度を調整して<br/>　高得点を狙おう！
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+
+    // ---- Slot definitions ----
+    const SLOTS = [
+      { label: '100', value: 100, color: '#ff6060' },
+      { label: '500', value: 500, color: '#ffa020' },
+      { label: '1000', value: 1000, color: '#f0c040' },
+      { label: '5000', value: 5000, color: '#40e080' },
+      { label: '1000', value: 1000, color: '#f0c040' },
+      { label: '500', value: 500, color: '#ffa020' },
+      { label: '100', value: 100, color: '#ff6060' },
+    ];
+    const SLOT_H = 36;
+    const SLOT_Y = H - SLOT_H;
+    const slotW = W / SLOTS.length;
+
+    // Populate slot labels below canvas
+    const labelContainer = document.getElementById('slot-labels');
+    SLOTS.forEach(s => {
+      const d = document.createElement('div');
+      d.textContent = s.label;
+      d.style.color = s.color;
+      d.style.fontWeight = 'bold';
+      labelContainer.appendChild(d);
+    });
+
+    // ---- Peg layout ----
+    const ROWS = 9;
+    const pegs = [];
+    for (let row = 0; row < ROWS; row++) {
+      const cols = (row % 2 === 0) ? 7 : 6;
+      const offsetX = (row % 2 === 0) ? 40 : 68;
+      const spacingX = (W - 80) / 6;
+      const spacingY = (SLOT_Y - 80) / (ROWS - 1);
+      for (let col = 0; col < cols; col++) {
+        pegs.push({
+          x: offsetX + col * spacingX,
+          y: 80 + row * spacingY,
+          r: 5,
+        });
+      }
+    }
+
+    // ---- Game state ----
+    let score = 0;
+    let highScore = 0;
+    let ballsLeft = 5;
+    let activeBall = null;
+    let running = false;
+    let animId = null;
+    let flashSlot = null;
+    let flashTimer = 0;
+
+    const scoreEl = document.getElementById('score');
+    const ballsLeftEl = document.getElementById('balls-left');
+    const highScoreEl = document.getElementById('high-score');
+    const launchBtn = document.getElementById('launch-btn');
+    const resetBtn = document.getElementById('reset-btn');
+    const messageEl = document.getElementById('message');
+    const slider = document.getElementById('power-slider');
+    const angleDisplay = document.getElementById('angle-display');
+
+    slider.addEventListener('input', () => {
+      angleDisplay.textContent = slider.value + '°';
+    });
+
+    // ---- Ball ----
+    function createBall(angleDeg) {
+      const rad = (angleDeg * Math.PI) / 180;
+      const speed = 6;
+      return {
+        x: W / 2,
+        y: 20,
+        r: 8,
+        vx: Math.sin(rad) * speed,
+        vy: Math.cos(rad) * speed * 0.3 + 1.5,
+        trail: [],
+      };
+    }
+
+    // ---- Physics ----
+    const GRAVITY = 0.22;
+    const FRICTION = 0.98;
+    const RESTITUTION = 0.5;
+
+    function updateBall(ball) {
+      // trail
+      ball.trail.push({ x: ball.x, y: ball.y });
+      if (ball.trail.length > 12) ball.trail.shift();
+
+      ball.vy += GRAVITY;
+      ball.vx *= FRICTION;
+      ball.x += ball.vx;
+      ball.y += ball.vy;
+
+      // Wall collisions
+      if (ball.x - ball.r < 0) { ball.x = ball.r; ball.vx = Math.abs(ball.vx) * RESTITUTION; }
+      if (ball.x + ball.r > W) { ball.x = W - ball.r; ball.vx = -Math.abs(ball.vx) * RESTITUTION; }
+
+      // Peg collisions
+      for (const peg of pegs) {
+        const dx = ball.x - peg.x;
+        const dy = ball.y - peg.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        const minDist = ball.r + peg.r;
+        if (dist < minDist && dist > 0) {
+          const nx = dx / dist;
+          const ny = dy / dist;
+          // Overlap correction
+          const overlap = minDist - dist;
+          ball.x += nx * overlap;
+          ball.y += ny * overlap;
+          // Reflect velocity
+          const dot = ball.vx * nx + ball.vy * ny;
+          ball.vx = (ball.vx - 2 * dot * nx) * RESTITUTION;
+          ball.vy = (ball.vy - 2 * dot * ny) * RESTITUTION;
+          // Small random nudge for realism
+          ball.vx += (Math.random() - 0.5) * 0.6;
+        }
+      }
+
+      // Reached slot area
+      if (ball.y + ball.r >= SLOT_Y) {
+        const slotIdx = Math.min(Math.floor(ball.x / slotW), SLOTS.length - 1);
+        const earned = SLOTS[slotIdx].value;
+        score += earned;
+        scoreEl.textContent = score;
+        if (score > highScore) { highScore = score; highScoreEl.textContent = highScore; }
+        flashSlot = slotIdx;
+        flashTimer = 40;
+        messageEl.textContent = `+${earned.toLocaleString()} 点！`;
+        return false; // ball is done
+      }
+      return true; // still active
+    }
+
+    // ---- Draw ----
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+
+      // Background grid
+      ctx.strokeStyle = '#1e1e3a';
+      ctx.lineWidth = 0.5;
+      for (let x = 0; x < W; x += 20) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+      for (let y = 0; y < H; y += 20) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+      // Pegs
+      for (const peg of pegs) {
+        ctx.beginPath();
+        ctx.arc(peg.x, peg.y, peg.r, 0, Math.PI * 2);
+        ctx.fillStyle = '#c0c0e0';
+        ctx.shadowColor = '#8080ff';
+        ctx.shadowBlur = 6;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+
+      // Slots
+      for (let i = 0; i < SLOTS.length; i++) {
+        const sx = i * slotW;
+        const isFlash = flashSlot === i && flashTimer > 0;
+        ctx.fillStyle = isFlash ? '#ffffff' : SLOTS[i].color + '55';
+        ctx.fillRect(sx + 1, SLOT_Y, slotW - 2, SLOT_H);
+        ctx.strokeStyle = SLOTS[i].color;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(sx + 1, SLOT_Y, slotW - 2, SLOT_H);
+        ctx.fillStyle = isFlash ? SLOTS[i].color : '#fff';
+        ctx.font = 'bold 13px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(SLOTS[i].label, sx + slotW / 2, SLOT_Y + 22);
+      }
+
+      // Launch guide line
+      if (!running && ballsLeft > 0) {
+        const angleDeg = parseFloat(slider.value);
+        const rad = (angleDeg * Math.PI) / 180;
+        ctx.save();
+        ctx.setLineDash([5, 8]);
+        ctx.strokeStyle = '#f0c04055';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(W / 2, 20);
+        ctx.lineTo(W / 2 + Math.sin(rad) * 80, 20 + Math.cos(rad) * 80);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // Ball trail
+      if (activeBall) {
+        for (let t = 0; t < activeBall.trail.length; t++) {
+          const alpha = t / activeBall.trail.length * 0.4;
+          ctx.beginPath();
+          ctx.arc(activeBall.trail[t].x, activeBall.trail[t].y, activeBall.r * 0.6, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(240, 192, 64, ${alpha})`;
+          ctx.fill();
+        }
+        // Ball
+        ctx.beginPath();
+        ctx.arc(activeBall.x, activeBall.y, activeBall.r, 0, Math.PI * 2);
+        const grad = ctx.createRadialGradient(
+          activeBall.x - 2, activeBall.y - 2, 1,
+          activeBall.x, activeBall.y, activeBall.r
+        );
+        grad.addColorStop(0, '#ffffc0');
+        grad.addColorStop(1, '#c08000');
+        ctx.fillStyle = grad;
+        ctx.shadowColor = '#f0c040';
+        ctx.shadowBlur = 12;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+
+      // Ball counter dots at top
+      for (let b = 0; b < 5; b++) {
+        ctx.beginPath();
+        ctx.arc(W - 20 - b * 18, 18, 6, 0, Math.PI * 2);
+        ctx.fillStyle = b < ballsLeft ? '#f0c040' : '#444';
+        ctx.fill();
+      }
+
+      // Decrement flash timer
+      if (flashTimer > 0) flashTimer--;
+    }
+
+    // ---- Game loop ----
+    function gameLoop() {
+      if (activeBall) {
+        const alive = updateBall(activeBall);
+        if (!alive) {
+          activeBall = null;
+          running = false;
+          if (ballsLeft === 0) {
+            endGame();
+          } else {
+            launchBtn.disabled = false;
+          }
+        }
+      }
+      draw();
+      animId = requestAnimationFrame(gameLoop);
+    }
+
+    function endGame() {
+      messageEl.textContent = `ゲーム終了！ 合計: ${score.toLocaleString()} 点`;
+      launchBtn.disabled = true;
+    }
+
+    function launch() {
+      if (running || ballsLeft <= 0) return;
+      const angleDeg = parseFloat(slider.value);
+      activeBall = createBall(angleDeg);
+      ballsLeft--;
+      ballsLeftEl.textContent = ballsLeft;
+      messageEl.textContent = '';
+      running = true;
+      launchBtn.disabled = true;
+    }
+
+    function resetGame() {
+      score = 0;
+      ballsLeft = 5;
+      activeBall = null;
+      running = false;
+      flashSlot = null;
+      flashTimer = 0;
+      scoreEl.textContent = '0';
+      ballsLeftEl.textContent = '5';
+      messageEl.textContent = '';
+      launchBtn.disabled = false;
+    }
+
+    launchBtn.addEventListener('click', launch);
+    resetBtn.addEventListener('click', resetGame);
+
+    // Start loop
+    gameLoop();
+  </script>
+</body>
+</html>
